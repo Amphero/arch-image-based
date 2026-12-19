@@ -167,15 +167,15 @@ holds for firmware built from the linked repo; check
 
 ### The syncthing profile
 
-`syncthing` brings Syncthing as a user service, enabled by the user
-preset, that remembers deletions forever
-(`STDBDELETERETENTIONINTERVAL=0`), `sync-notify` for one desktop
+`syncthing` brings Syncthing as a user service that remembers deletions
+forever (`STDBDELETERETENTIONINTERVAL=0`), `sync-notify` for one desktop
 notification when a sync starts and one when it is done, and
 `syncthing-setup` for the settings: no discovery servers, relays or NAT
-traversal, the folders with an ignore list, the pairing. Per machine,
-once:
+traversal, the folders with an ignore list, the pairing. Nothing is
+enabled by default, each user who wants it, once:
 
 ```sh
+systemctl --user enable --now syncthing.service sync-notify.service
 syncthing-setup base laptop
 syncthing-setup folders ~
 syncthing-setup peer <server device id> <name> tcp://<server>:22000
