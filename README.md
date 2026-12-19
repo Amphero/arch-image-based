@@ -54,6 +54,7 @@ Profiles=gnome,t480
 | `coreboot`  | machines on the custom coreboot/vboot firmware        |
 | `swtpm`     | machines without a usable hardware TPM                |
 | `tailscale` | Tailscale client and NetworkManager plugin            |
+| `syncthing` | Syncthing data sync with desktop notifications        |
 | `t480` …    | one device profile, see below                         |
 
 Desktop, Flathub and the self rebuild are not profiles, they live in
@@ -163,6 +164,26 @@ trigger the mount (`stat /efi/EFI`) or restart fwupd and retry.
 vbnv expects the vboot non-volatile block at CMOS offset 0x26. That
 holds for firmware built from the linked repo; check
 `VBOOT_VBNV_OFFSET` before pointing it at anything else.
+
+### The syncthing profile
+
+`syncthing` brings Syncthing as a user service, enabled by the user
+preset, that remembers deletions forever
+(`STDBDELETERETENTIONINTERVAL=0`), `sync-notify` for one desktop
+notification when a sync starts and one when it is done, and
+`syncthing-setup` for the settings: no discovery servers, relays or NAT
+traversal, the folders with an ignore list, the pairing. Per machine,
+once:
+
+```sh
+syncthing-setup base laptop
+syncthing-setup folders ~
+syncthing-setup peer <server device id> <name> tcp://<server>:22000
+```
+
+The web UI on `http://127.0.0.1:8384` gets a random password from
+`syncthing-setup`; set your own through its REST API
+(`PATCH /rest/config/gui`).
 
 ## Device specific kernel parameters
 

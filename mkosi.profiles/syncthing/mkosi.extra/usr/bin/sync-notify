@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Desktop notifications for the Syncthing data sync (GNOME and KDE, through notify-send).
+Two notifications per run, running and done (or interrupted, error).
+Only files really transferred or changed count; reconciling identical files stays silent.
+Runs as a systemd user service next to syncthing.service."""
+import json, os, subprocess, time, urllib.error, urllib.request
+
+API = "http://127.0.0.1:8384"
+EVENTS = ("StateChanged,FolderCompletion,LocalIndexUpdated,RemoteIndexUpdated,ItemStarted,ItemFinished,"
+          "LocalChangeDetected,FolderErrors,DeviceConnected,DeviceDisconnected")
+PULLING = ("syncing", "sync-preparing", "sync-waiting")
+QUIET = 5      # seconds with nothing left before "done"
+
+
+def apikey():
+    while True:
+        r = subprocess.run(["syncthing", "cli", "config", "gui", "apikey", "get"], capture_output=True, text=True)
+        if r.returncode == 0 and r.stdout.strip():
+            return r.stdout.strip()
+        time.sleep(10)
+
+
+KEY = apikey()
+
+
+def get(path, timeout=30):
+    req = urllib.request.Request(API + path, headers={"X-API-Key": KEY})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.load(r)
+
+
+nid = None
+
+
+# SVG icons, sharp at any size: Adwaita has them as -symbolic, Breeze under the plain names
+if "KDE" in os.environ.get("XDG_CURRENT_DESKTOP", ""):
+    RUN, OK, WARN, ERR = "view-refresh", "dialog-ok-apply", "dialog-warning", "dialog-error"
+else:
+    RUN, OK, WARN, ERR = "view-refresh-symbolic", "object-select-symbolic", "dialog-warning-symbolic", "dialog-error-symbolic"
+
+
+def notify(title, body, icon, urgency="normal"):
+    global nid
+    cmd = ["notify-send", "-a", "Datenabgleich", "-i", icon, "-u", urgency, "-p"]
+    if nid:
+        cmd += ["-r", nid]
+    r = subprocess.run(cmd + [title, body], capture_output=True, text=True)
+    nid = r.stdout.strip() or nid
+
+
+def pending():
+    """Files still to transfer per folder label: pulled here plus still needed by connected devices."""
+    cfg = get("/rest/config")
+    me = get("/rest/system/status")["myID"]
+    conns = get("/rest/system/connections")["connections"]
+    out = {}
+    for f in cfg["folders"]:
+        n = 0
+        st = get(f"/rest/db/status?folder={f['id']}")
+        if st["state"] in PULLING:
+            n += st["needFiles"] + st["needDeletes"] + st.get("needDirectories", 0)
+        for d in f["devices"]:
+            dev = d["deviceID"]
+            if dev != me and conns.get(dev, {}).get("connected"):
+                c = get(f"/rest/db/completion?folder={f['id']}&device={dev}")
+                n += c.get("needItems", 0) + c.get("needDeletes", 0)
+        if n:
+            out[f["label"]] = n
+    return out
+
+
+def online():
+    return any(c.get("connected") for c in get("/rest/system/connections")["connections"].values())
+
+
+def labels():
+    return {f["id"]: f["label"] for f in get("/rest/config")["folders"]}
+
+
+def start(folders, count):
+    """A run begins with the first real change; shown once, every replacement would pop up again."""
+    global run, last_busy
+    last_busy = time.time()
+    if run is None:
+        run = {"files": 0, "folders": set(), "conflicts": [], "errors": []}
+        notify("Datenabgleich läuft", ", ".join(sorted(folders)), RUN)
+    run["files"] += count
+    run["folders"] |= set(folders)
+
+
+# Only real changes count: a file pulled or deleted here (ItemStarted/ItemFinished with
+# action update or delete) or changed here (LocalChangeDetected). "metadata" items, where
+# Syncthing only reconciles its version records of identical files, stay silent.
+since = (get("/rest/events?limit=1") or [{"id": 0}])[-1]["id"]
+run = None
+last_busy = 0.0
+deferred = []       # local changes while the server was away
+LABEL = labels()
+# folders before their first complete scan: every existing file shows up as a local change there
+fresh = {f for f in LABEL if get(f"/rest/db/status?folder={f}")["localFiles"] == 0}
+while True:
+    try:
+        events = get(f"/rest/events?since={since}&timeout={3 if run else 60}&events={EVENTS}", timeout=120)
+        lost = False
+        for e in events:
+            since = e["id"]
+            d = e.get("data") or {}
+            t = e["type"]
+            fid = d.get("folder")
+            if fid and fid not in LABEL:
+                LABEL = labels()
+                fresh.add(fid)
+            label = LABEL.get(fid, d.get("label") or fid or "")
+            real = d.get("type") == "file" and d.get("action") in ("update", "delete")
+            if t == "StateChanged" and d.get("from") == "scanning":
+                fresh.discard(fid)
+            elif t == "ItemStarted" and real:
+                start([label], 0)
+            elif t == "ItemFinished" and real:
+                start([label], 1)
+                if d.get("error"):
+                    run["errors"].append(f"{d.get('item')}: {d['error']}")
+                if ".sync-conflict-" in (d.get("item") or ""):
+                    run["conflicts"].append(d["item"])
+            elif t == "LocalChangeDetected" and d.get("type") == "file" and fid not in fresh:
+                if online():
+                    start([label], 1)
+                else:
+                    deferred.append(label)
+            elif t == "DeviceConnected" and deferred:
+                start(deferred, len(deferred))
+                deferred = []
+            elif t == "FolderErrors":
+                for err in d.get("errors") or []:
+                    notify("Datenabgleich gestört", f"{label}: {err.get('path')}\n{err.get('error')}", ERR, "critical")
+            elif t == "DeviceDisconnected" and run and not online():
+                lost = True
+        if lost:
+            notify("Datenabgleich unterbrochen", "Server nicht erreichbar, es geht beim nächsten Verbinden weiter", WARN)
+            run, nid = None, None
+            continue
+        now = time.time()
+        if run is None:
+            continue
+        if sum(pending().values()):
+            last_busy = now
+        elif now - last_busy >= QUIET:
+            n = run["files"]
+            if n == 0:          # started, but nothing arrived: no "done" with zero files
+                run, nid = None, None
+                continue
+            body = f"{n} Datei{'en' if n != 1 else ''} abgeglichen – " + ", ".join(sorted(run["folders"]))
+            if run["errors"]:
+                notify("Datenabgleich mit Fehlern", body + "\n" + "\n".join(run["errors"][:5]), ERR, "critical")
+            elif run["conflicts"]:
+                notify("Datenabgleich fertig, mit Konflikt",
+                       body + "\nBeide Fassungen behalten:\n" + "\n".join(run["conflicts"][:5]), WARN)
+            else:
+                notify("Datenabgleich fertig", body, OK)
+            run, nid = None, None
+    except (urllib.error.URLError, OSError, ValueError, KeyError):
+        time.sleep(10)
+        try:
+            KEY = apikey()
+            since = (get("/rest/events?limit=1") or [{"id": 0}])[-1]["id"]
+        except (urllib.error.URLError, OSError, ValueError):
+            pass
