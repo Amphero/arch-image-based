@@ -111,13 +111,20 @@ logout takes longer than a shutdown waits and gets killed.
 ## Extra software
 
 Software only some machines need is a profile in `mkosi.profiles/`,
-`tailscale` and `coreboot` are examples. A unit is not enabled by the
-preset after the first boot, so enable it with a static symlink in the
-profile's `mkosi.extra/`:
+`tailscale` and `coreboot` are examples. Units are enabled by preset
+files, which the build applies to `/usr` (`systemctl preset-all
+--vendor`, systemd 263 or newer), so a later image brings a new unit up
+enabled and `/etc` stays what was configured locally. A profile adds its
+own file in `mkosi.extra/`:
 
 ```sh
-usr/lib/systemd/system/multi-user.target.wants/foo.service -> ../foo.service
+usr/lib/systemd/system-preset/20-foo.preset     # enable foo.service
+usr/lib/systemd/user-preset/20-foo.preset       # user units
 ```
+
+The unit needs an `[Install]` section for that. The build presets with
+`--preset-mode=enable-only`, so links that packages install below
+`/usr` stay in place despite the catch-all `disable *`.
 
 Packages that are not in the Arch repos go into `mkosi.packages/` at
 the top of the repo as built packages. Since every machine builds its
@@ -133,7 +140,7 @@ needs on the device side:
 - `flashrom` for internal updates of the firmware regions
 - `vbnv`, a copy of the firmware repo's `scripts/vbnv.py`, to steer the
   A/B slots: `show`, `try-next`, `boot-ok`, `arm-update`
-- `vboot-boot-ok.service`, enabled statically, reports each successful
+- `vboot-boot-ok.service`, enabled by the profile's preset, reports each successful
   boot. Without it the TPM rollback counter never moves and an armed
   trial slot always falls back
 - a modules-load.d entry for the `nvram` module behind `/dev/nvram`,

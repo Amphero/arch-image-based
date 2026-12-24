@@ -13,3 +13,6 @@ enable evolution-alarm-notify.service
 # Screen reader, started from the accessibility settings.
 enable orca.service
 enable speech-dispatcher.socket
+
+# Before the GNOME session, see gtk-from-kde.service.
+enable gtk-from-kde.service

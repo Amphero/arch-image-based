@@ -10,3 +10,6 @@ Description=Flathub for the per-user flatpak installation
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/flatpak remote-add --user --if-not-exists flathub /usr/share/flatpak/remotes.d/flathub.flatpakrepo
+
+[Install]
+WantedBy=default.target

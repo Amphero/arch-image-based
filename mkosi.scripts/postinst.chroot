@@ -61,3 +61,10 @@ fi
 # editing anything by hand.
 mkdir -p /usr/lib/arch-image-based
 printf '%s\n' "${PROFILES:-}" >/usr/lib/arch-image-based/profiles
+
+# Presets into /usr (systemd >= 263): every image carries its own
+# enablement, also for units a later image adds, and /etc stays what the
+# administrator configured. enable-only: the catch-all "disable *" would
+# otherwise remove the links packages install below /usr.
+systemctl --root=/ --vendor --preset-mode=enable-only preset-all
+systemctl --root=/ --vendor --global --preset-mode=enable-only preset-all

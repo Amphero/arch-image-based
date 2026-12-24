@@ -8,3 +8,6 @@ Before=graphical-session-pre.target
 [Service]
 Type=oneshot
 ExecStart=/usr/lib/arch-image-based/gtk-from-kde
+
+[Install]
+WantedBy=graphical-session-pre.target
