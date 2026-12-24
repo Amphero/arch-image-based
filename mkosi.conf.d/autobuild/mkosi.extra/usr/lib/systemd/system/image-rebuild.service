@@ -20,6 +20,10 @@ OnFailure=image-rebuild-notify@failed.service
 Type=oneshot
 ExecCondition=/usr/bin/bash -c '[ -z "$$(find /var/lib/builder/last-success -mtime -6 2>/dev/null)" ]'
 WorkingDirectory=/var/lib/builder/arch-image-based
+# mkosi reuses the default tools tree (mkosi.tools) until its package list
+# changes, -ff leaves it alone. Clean it, so every build also runs with
+# current tools (systemctl, systemd-repart, ukify, pacman).
+ExecStartPre=/usr/bin/mkosi -f clean
 # Without a sleep inhibitor the idle suspend of the GDM greeter (or of a
 # locked session) cuts the build off after a few minutes.
 ExecStart=/usr/bin/systemd-inhibit --what=sleep:idle --mode=block --who=image-rebuild --why="Building and installing a new image" /usr/bin/mkosi -B -ff sysupdate -- update
